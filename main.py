@@ -1,8 +1,6 @@
 import asyncio
 import logging
 import os
-import re
-import signal
 import sys
 from pathlib import Path
 
@@ -20,15 +18,27 @@ from telegram.ext import (
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src import db, i18n
+from src.bot_handler import handle_voice_media
 from src.config import AppState
 from src.middleware import check_access, is_chat_admin
-from src.handlers import start, admin, access, security, social, clans, fun
+from src.handlers import start, admin, access, security, social, clans, fun, misc
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("blurt")
+
+# Keeps the reference alive (the loop only holds a weak one).
+_voice_warmup = None
+
+
+async def _warmup_voice(stt_service):
+    try:
+        await asyncio.to_thread(stt_service.warmup)
+        logger.info("voice model warmed up (%s, %s)", stt_service.name, stt_service.device)
+    except Exception as e:
+        logger.warning(f"voice model warmup failed: {e} (will retry on the first voice note)")
 
 
 async def post_init(app: Application):
@@ -43,15 +53,14 @@ async def post_init(app: Application):
     state.bot_username = bot_info.username or ""
     logger.info(f"bot: @{state.bot_username} (id {bot_info.id})")
 
-    model_dir = os.environ.get("SENSEVOICE_MODEL")
-    if model_dir:
-        try:
-            from src.transcriber import Transcriber
-            state.transcriber = Transcriber(model_dir)
-            state.unload_task = asyncio.create_task(_idle_unloader(state.transcriber))
-            logger.info("transcriber configured (lazy load)")
-        except Exception as e:
-            logger.warning(f"transcriber disabled: {e}")
+    try:
+        from src.stt_engine import stt_service
+        state.voice_enabled = True
+        global _voice_warmup
+        _voice_warmup = asyncio.create_task(_warmup_voice(stt_service))
+        logger.info("voice stt enabled (engine=%s, device=%s)", stt_service.name, stt_service.device)
+    except Exception as e:
+        logger.warning(f"voice stt disabled: {e}")
 
     try:
         from src.filter import ContentFilter
@@ -68,20 +77,11 @@ async def post_init(app: Application):
     logger.info("bot menu commands registered")
 
 
-async def _idle_unloader(transcriber):
-    from src.transcriber import UNLOAD_INTERVAL
-    try:
-        while True:
-            await asyncio.sleep(UNLOAD_INTERVAL)
-            transcriber.maybe_unload()
-    except asyncio.CancelledError:
-        return
-
-
 async def post_shutdown(app: Application):
+    global _voice_warmup
+    if _voice_warmup is not None:
+        _voice_warmup.cancel()
     state: AppState = app.bot_data.get("state")
-    if state and state.unload_task:
-        state.unload_task.cancel()
     if state and state.db:
         await state.db.close()
 
@@ -128,6 +128,8 @@ def make_command_handler(cmd_name: str):
             "cat": lambda: fun.handle_cat(update, context),
             "dog": lambda: fun.handle_dog(update, context),
             "ball": lambda: fun.handle_ball(update, context),
+            "force": lambda: misc.handle_force(update, context),
+            "stats": lambda: misc.handle_stats(update, context),
         }.get(cmd_name)
 
         if dispatch:
@@ -194,22 +196,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if msg.new_chat_members:
         await security.check_new_member(update, context)
 
-    if state.transcriber and state.bot_username:
+    if state.voice_enabled and state.bot_username:
         if msg.reply_to_message:
             reply = msg.reply_to_message
             is_media = reply.voice or reply.video_note
             mention = f"@{state.bot_username.lower()}"
             pinged = (msg.text or "").lower().find(mention) >= 0
             if is_media and pinged:
-                lang = await db.get_lang(state.db, chat_id)
-                result = await _handle_voice_video(reply, state, lang)
+                result = await handle_voice_media(reply, state)
                 if result:
                     await msg.reply_text(result)
                     return
 
-    if state.transcriber:
-        lang = await db.get_lang(state.db, chat_id)
-        result = await _handle_voice_video(msg, state, lang)
+    if state.voice_enabled:
+        result = await handle_voice_media(msg, state)
         if result:
             await msg.reply_text(result)
             return
@@ -285,51 +285,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await start.handle_callback(update, context)
 
 
-async def _handle_voice_video(msg, state: AppState, lang: str) -> str:
-    if not state.transcriber:
-        return ""
-
-    file_id = None
-    ext = "ogg"
-
-    if msg.voice:
-        file_id = msg.voice.file_id
-        ext = (msg.voice.mime_type or "audio/ogg").split("/")[-1]
-    elif msg.video_note:
-        file_id = msg.video_note.file_id
-        ext = "mp4"
-    else:
-        return ""
-
-    try:
-        file = await state.app.bot.get_file(file_id)
-        local_path = f"/tmp/blurt_voice_{msg.message_id}_{msg.chat.id}.{ext}"
-        logger.info("downloading file %s to %s", file.file_path, local_path)
-        await file.download_to_drive(local_path)
-        logger.info("downloaded %s (%d bytes)", local_path, Path(local_path).stat().st_size)
-    except Exception as e:
-        logger.error("failed to get file: %s", e, exc_info=True)
-        return i18n.t("voice_error_load", lang)
-
-    try:
-        result = await state.transcriber.transcribe(local_path)
-    except Exception as e:
-        logger.error("transcription failed: %s", e, exc_info=True)
-        result = None
-    finally:
-        try:
-            Path(local_path).unlink()
-        except OSError:
-            pass
-
-    if result:
-        punctuated = state.transcriber.enhance_punctuation(result)
-        return i18n.t_fmt("voice_prefix", lang, {"text": punctuated or result})
-    return ""
-
-
 def main():
-    db_path = os.environ.get("DB_PATH", "blurt.db")
     state = AppState(db=None, bot_username="")
 
     bot_api_url = os.environ.get("BOT_API_URL", "").strip()
@@ -353,7 +309,8 @@ def main():
     for cmd in ["start", "help", "settings", "ban", "kick", "unmute",
                 "warns", "amnesty", "modlog", "ranks", "karma", "topkarma",
                 "rel", "marry", "divorce", "coins", "topcoins",
-                "fox", "cat", "dog", "ball", "rules"]:
+                "fox", "cat", "dog", "ball", "rules",
+                "force", "stats"]:
         app.add_handler(CommandHandler(cmd, make_command_handler(cmd)))
 
     for cmd in ["lang", "mute", "warn", "unwarn", "rank", "dk", "ldk",

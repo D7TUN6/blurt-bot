@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 import aiohttp
-from telegram import Update, InputFile
+from telegram import Update
 from telegram.ext import ContextTypes
 
 from .. import db, i18n

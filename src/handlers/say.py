@@ -6,7 +6,6 @@ from telegram.ext import ContextTypes
 
 from .. import db, i18n
 from ..config import AppState
-from tts.config import TTSConfig
 from tts.parser import parse_say_args
 from tts.engines import get_engine, list_engines
 from tts.converter import wav_to_ogg

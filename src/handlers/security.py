@@ -172,11 +172,19 @@ async def check_filters(update: Update, context: ContextTypes.DEFAULT_TYPE) -> b
     if not state.filter or not update.message:
         return True
 
-    result = await state.filter.check(update.message, context.application, state)
+    chat_id = update.effective_chat.id
+    settings = await db.get_settings(state.db, chat_id)
+    links = bool(settings.filters_links)
+    invites = bool(settings.filters_invites)
+    if not links and not invites:
+        return True
+
+    result = await state.filter.check(
+        update.message, context.application, state, links=links, invites=invites
+    )
     if not result:
         return True
 
-    chat_id = update.effective_chat.id
     lang = await db.get_lang(state.db, chat_id)
     reason = i18n.t(f"filter_reason_{result.reason}", lang)
 

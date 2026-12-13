@@ -1,0 +1,36 @@
+FROM docker.io/library/python:3.13-slim-bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg espeak-ng \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+COPY . .
+RUN mkdir -p /data \
+ && mkdir -p /libs && for b in /usr/local/bin/python3.13 /usr/bin/ffmpeg /usr/bin/espeak-ng; do ldd "$b" 2>/dev/null | awk '/=> \// {print $3}'; done > /tmp/libs.txt && find /usr/local/lib/python3.13/lib-dynload /install -name '*.so' ! -name '_tkinter*.so' -exec ldd {} + 2>/dev/null | awk '/=> \// {print $3}' >> /tmp/libs.txt && sort -u /tmp/libs.txt | while read -r lib; do cp --parents "$lib" /libs/ 2>/dev/null || true; done && cp --parents -r /usr/lib/x86_64-linux-gnu/espeak-ng-data /libs/ 2>/dev/null || true
+
+FROM gcr.io/distroless/cc-debian12:nonroot
+
+COPY --from=builder /libs/ /
+COPY --from=builder /usr/local/bin/python3.13 /usr/local/bin/python3.13
+COPY --from=builder /usr/local/lib/python3.13 /usr/local/lib/python3.13
+COPY --from=builder /install/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
+COPY --from=builder /usr/share/espeak-ng-data /usr/share/espeak-ng-data
+COPY --chown=1000:100 --from=builder /data /data
+COPY --from=builder /src /app
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH=/usr/local/bin:/usr/bin:/bin
+ENV DB_PATH=/data/blurt.db \
+    MODELSCOPE_CACHE=/data/.cache/modelscope \
+    TORCH_HOME=/data/.cache/torch \
+    HOME=/data
+# uid 1000 with keep-id keeps bind mounts owned by the account
+USER 1000:100
+VOLUME ["/data"]
+ENTRYPOINT ["/usr/local/bin/python3", "/app/main.py"]

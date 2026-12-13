@@ -1,14 +1,16 @@
-import os
+from __future__ import annotations
+
 import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
-import aiohttp
 from telegram import Message
 
 if TYPE_CHECKING:
+    from telegram.ext import Application
+
     from .config import AppState
 
 
@@ -86,8 +88,18 @@ class ContentFilter:
         self.ad_referral_re = re.compile(
             r'(?i)(подписывай|реклам|заработ|деньги|бесплатно|free money|giveaway|referral|реферал|bot link|реклама канала)'
         )
-        self.beggar_re = re.compile(
-            r'(?i)(скинь|донат|помоги деньгами|переведи|donat|кинь денег|на карту)'
+        # Попрошайничество: прямые формулировки или просьба + деньги.
+        # "дай"/"скинь" без денежного контекста ("дай флак") не срабатывает.
+        self.beggar_direct_re = re.compile(
+            r'(?i)(донат|donat\w*|на\s+карт\w*|помоги\s+деньгами|нужны\s+деньги|собираю\s+на\s)'
+        )
+        self.beggar_ask_re = re.compile(
+            r'(?i)(?<![а-яёa-z])(скинь|кинь|дай|помоги|переведи|подари|подкинь)(?![а-яёa-z])'
+        )
+        self.beggar_money_re = re.compile(
+            r'(?i)(?<![а-яёa-z])(денег|деньги|деньгами|деньгов|деньжат|бабок|бабки|бабла|'
+            r'капуст\w*|гроши|копеек|баксов|рубл\w*|гривен|крипт\w*|биткоин\w*|донат\w*|boost)'
+            r'(?![а-яёa-z])'
         )
 
         self.slurs = ["нигер", "ниггер", "хач", "чурк", "жид"]
@@ -105,9 +117,6 @@ class ContentFilter:
 
         self.rate_limiters: dict[tuple[int, int], list[float]] = defaultdict(list)
 
-        self.ollama_url = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-        self.ollama_model = os.environ.get("OLLAMA_MODEL", "mistral:7b-instruct")
-
     def layer0_rate_limit(self, chat_id: int, user_id: int) -> Optional[FilterResult]:
         now = time.monotonic()
         key = (chat_id, user_id)
@@ -121,12 +130,19 @@ class ContentFilter:
         timestamps.append(now)
         return None
 
-    def layer0_links_and_ads(self, text: str) -> Optional[FilterResult]:
-        if self.invite_link_re.search(text):
+    def is_begging(self, text: str) -> bool:
+        if self.beggar_direct_re.search(text):
+            return True
+        return bool(self.beggar_ask_re.search(text) and self.beggar_money_re.search(text))
+
+    def layer0_links_and_ads(
+        self, text: str, links: bool = True, invites: bool = True
+    ) -> Optional[FilterResult]:
+        if invites and self.invite_link_re.search(text):
             return FilterResult(action="ban", reason="invite_link")
-        if self.ad_referral_re.search(text) and self.invite_link_re.search(text):
+        if links and invites and self.ad_referral_re.search(text) and self.invite_link_re.search(text):
             return FilterResult(action="ban", reason="ad_with_link")
-        if self.beggar_re.search(text):
+        if links and self.is_begging(text):
             return FilterResult(action="warn", reason="begging", duration_secs=5 * 3600)
         return None
 
@@ -168,53 +184,17 @@ class ContentFilter:
 
         return None
 
-    async def layer2_check(self, text: str) -> Optional[FilterResult]:
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-                prompt = (
-                    "You are a content moderation classifier for a Telegram chat. Analyze the message.\n\n"
-                    "RULES (flag true ONLY for clear violations):\n"
-                    "- Direct calls for violence or harm against specific people = true\n"
-                    "- Explicit slurs targeting a person or group = true\n"
-                    "- Nazi/fascist propaganda or symbols = true\n"
-                    "- Spam or scam messages = true\n\n"
-                    "DO NOT FLAG (respond false):\n"
-                    "- Casual conversation, even if edgy\n"
-                    "- Self-deprecation or jokes among friends\n"
-                    "- Historical statements or references\n"
-                    "- Metaphors, euphemisms, or innocent words that look suspicious\n"
-                    "- Medical/health discussion\n"
-                    "- Political opinions (not incitement)\n"
-                    "- Sarcasm or irony without real harmful intent\n\n"
-                    f'Message: "{text}"\n\n'
-                    'Respond ONLY with JSON: {"flag": true} or {"flag": false}'
-                )
-                payload = {
-                    "model": self.ollama_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {"temperature": 0.1, "num_predict": 20},
-                }
-                async with session.post(f"{self.ollama_url}/api/generate", json=payload) as resp:
-                    if resp.status != 200:
-                        return None
-                    body = await resp.json()
-                    response_text = body.get("response", "")
-                    if "true" not in response_text.lower():
-                        return None
-
-                    lower = text.lower()
-                    is_political = any(w in lower for w in [
-                        "политик", "выбор", "партия", "президент",
-                        "война", "мир", "путин", "зеленск",
-                    ])
-                    if is_political:
-                        return FilterResult(action="mute", reason="llm_political", duration_secs=24 * 3600)
-                    return FilterResult(action="warn", reason="llm_hate_speech", duration_secs=6 * 3600)
-        except Exception:
+    async def check(
+        self,
+        msg: Message,
+        app: Application,
+        state: AppState,
+        links: bool = True,
+        invites: bool = True,
+    ) -> Optional[FilterResult]:
+        if not links and not invites:
             return None
 
-    async def check(self, msg: Message, app: Application, state: AppState) -> Optional[FilterResult]:
         chat_id = msg.chat.id
         user_id = msg.from_user.id if msg.from_user else 0
 
@@ -223,22 +203,20 @@ class ContentFilter:
 
         text = msg.text or ""
 
-        result = self.layer0_rate_limit(chat_id, user_id)
-        if result:
-            return result
+        if links:
+            result = self.layer0_rate_limit(chat_id, user_id)
+            if result:
+                return result
 
         if text:
-            result = self.layer0_links_and_ads(text)
+            result = self.layer0_links_and_ads(text, links=links, invites=invites)
             if result:
                 return result
 
-            result = self.layer1_check(text)
-            if result:
-                return result
-
-            result = await self.layer2_check(text)
-            if result:
-                return result
+            if links:
+                result = self.layer1_check(text)
+                if result:
+                    return result
 
         return None
 

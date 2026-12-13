@@ -1,4 +1,3 @@
-# ---- Secrets & local config ----
 .env
 .env.*
 !.env.example
@@ -11,7 +10,6 @@ config.json
 credentials.json
 service-account*.json
 
-# ---- Python cache / artifacts ----
 __pycache__/
 *.py[cod]
 *$py.class
@@ -23,7 +21,6 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# ---- Databases & runtime data ----
 *.db
 *.db-shm
 *.db-wal
@@ -32,25 +29,17 @@ htmlcov/
 *.sqlite-journal
 blurt.db
 
-# ---- ML models (large binaries, downloaded at runtime) ----
-/models/ggml*.bin
-/models/*.onnx
-/models/**/*.onnx
-/models/**/*.bin
-/models/sensevoice/
-/models/gigaam/
+/models/
+.cache/
 
-# ---- Audio / generated files ----
 *.ogg
 *.wav
 *.mp3
 voice_line.ogg
 /tts/cache/
 
-# ---- Old / separate repo (already on GitHub: D7TUN6/Blurt) ----
 /Blurt/
 
-# ---- Editor / OS ----
 .vscode/
 .idea/
 *.swp
@@ -58,3 +47,6 @@ voice_line.ogg
 *~
 .DS_Store
 Thumbs.db
+bin/
+torchinductor_*/
+userdata/

@@ -1,4 +1,5 @@
-from telegram import ChatMemberAdministrator, ChatMemberOwner, ChatMember
+from telegram import ChatMemberAdministrator, ChatMemberOwner
+from telegram.ext import Application
 
 from . import db
 from .config import AppState

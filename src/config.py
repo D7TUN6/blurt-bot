@@ -1,4 +1,3 @@
-import asyncio
 from typing import TYPE_CHECKING, Optional
 
 import aiosqlite
@@ -6,7 +5,6 @@ from telegram.ext import Application
 
 if TYPE_CHECKING:
     from .filter import ContentFilter
-    from .transcriber import Transcriber
 
 
 class AppState:
@@ -16,11 +14,10 @@ class AppState:
         self.rank_cache: dict[tuple[int, int], int] = {}
         self.dk_cache: dict[tuple[int, str], int] = {}
         self.ldk_cache: dict[tuple[int, int, str], bool] = {}
-        self.transcriber: Optional["Transcriber"] = None
+        self.voice_enabled: bool = False
         self.filter: Optional["ContentFilter"] = None
         self.pending_rules: set[int] = set()
         self.app: Optional[Application] = None
-        self.unload_task: Optional["asyncio.Task"] = None
 
     def invalidate_rank(self, chat_id: int, user_id: int):
         self.rank_cache.pop((chat_id, user_id), None)

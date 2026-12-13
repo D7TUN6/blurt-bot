@@ -19,7 +19,8 @@ def settings_keyboard(lang: str, settings) -> InlineKeyboardMarkup:
     }.get(lang, i18n.t("kb_lang", lang))
     welcome_label = i18n.t("kb_welcome_on", lang) if settings.welcome_enabled else i18n.t("kb_welcome_off", lang)
     rp_label = i18n.t("kb_rp_on", lang) if settings.rp_enabled else i18n.t("kb_rp_off", lang)
-    filters_label = i18n.t("kb_filters_on", lang) if settings.filters_links else i18n.t("kb_filters_off", lang)
+    filters_on = settings.filters_links or settings.filters_invites
+    filters_label = i18n.t("kb_filters_on", lang) if filters_on else i18n.t("kb_filters_off", lang)
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(lang_label, callback_data="settings:lang")],
         [
@@ -145,8 +146,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "settings:filters":
         lang = await db.get_lang(state.db, chat_id)
         settings = await db.get_settings(state.db, chat_id)
-        new_val = not settings.filters_links
+        new_val = not (settings.filters_links or settings.filters_invites)
         await db.update_setting_int(state.db, chat_id, "filters_links", int(new_val))
+        await db.update_setting_int(state.db, chat_id, "filters_invites", int(new_val))
         key = "filters_on" if new_val else "filters_off"
         settings = await db.get_settings(state.db, chat_id)
         if q.message:
