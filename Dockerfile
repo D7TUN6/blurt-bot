@@ -8,6 +8,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 RUN grep -v -E '^(torch|torchaudio)([<>=! ]|$)' requirements.txt > /tmp/requirements-filtered.txt
 RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements-filtered.txt
+RUN pip install --no-cache-dir --prefix=/install --upgrade wheel setuptools jaraco.context
+
 RUN rm -rf /usr/local/lib/python3.13/site-packages/pip /usr/local/lib/python3.13/site-packages/pip-*.dist-info     /usr/local/lib/python3.13/site-packages/setuptools /usr/local/lib/python3.13/site-packages/setuptools-*.dist-info     /usr/local/lib/python3.13/site-packages/pkg_resources /usr/local/lib/python3.13/site-packages/wheel     /usr/local/lib/python3.13/site-packages/wheel-*.dist-info /usr/local/lib/python3.13/ensurepip/_bundled/*.whl
 COPY . .
 RUN mkdir -p /data \
