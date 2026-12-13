@@ -22,7 +22,6 @@ COPY --from=builder /usr/bin/espeak-ng /usr/bin/espeak-ng
 
 COPY --from=builder /usr/local/lib/python3.13 /usr/local/lib/python3.13
 COPY --from=builder /install/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
-COPY --from=builder /usr/share/espeak-ng-data /usr/share/espeak-ng-data
 COPY --chown=1000:100 --from=builder /data /data
 COPY --from=builder /src /app
 
