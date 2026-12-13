@@ -56,7 +56,7 @@ All configuration is via environment variables (see `.env.example`):
 
 ## Container
 
-The repo ships a distroless `Containerfile`:
+The repo ships a distroless `Dockerfile`:
 
 ```bash
 podman build -t docker.io/d7tun6/blurt-bot:latest .
