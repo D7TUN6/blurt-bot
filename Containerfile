@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg espeak-n
 WORKDIR /src
 COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN grep -v -E '^(torch|torchaudio)([<>=! ]|$)' requirements.txt > /tmp/requirements-filtered.txt
+RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements-filtered.txt
 COPY . .
 RUN mkdir -p /data \
  && chmod -R a+rX /src \
