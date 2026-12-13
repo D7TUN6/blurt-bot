@@ -1,10 +1,7 @@
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 import aiosqlite
 from telegram.ext import Application
-
-if TYPE_CHECKING:
-    from .filter import ContentFilter
 
 
 class AppState:
@@ -14,8 +11,6 @@ class AppState:
         self.rank_cache: dict[tuple[int, int], int] = {}
         self.dk_cache: dict[tuple[int, str], int] = {}
         self.ldk_cache: dict[tuple[int, int, str], bool] = {}
-        self.voice_enabled: bool = False
-        self.filter: Optional["ContentFilter"] = None
         self.pending_rules: set[int] = set()
         self.app: Optional[Application] = None
 

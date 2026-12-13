@@ -1,8 +1,5 @@
 import logging
 import random
-import subprocess
-import tempfile
-from pathlib import Path
 
 import aiohttp
 from telegram import Update
@@ -35,52 +32,6 @@ async def handle_rep(update: Update, context: ContextTypes.DEFAULT_TYPE, text: s
         return
 
     await msg.reply_text(text)
-
-
-async def handle_say(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str):
-    state: AppState = context.application.bot_data["state"]
-    chat_id = update.effective_chat.id
-    lang = await db.get_lang(state.db, chat_id)
-    msg = update.message
-
-    if not text:
-        await msg.reply_text(i18n.t("error_say_empty", lang))
-        return
-
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as wav_f:
-        wav_path = wav_f.name
-    ogg_path = wav_path.replace(".wav", ".ogg")
-
-    try:
-        status = subprocess.run(
-            ["espeak-ng", "-v", "ru", "-w", wav_path, text],
-            capture_output=True, timeout=30,
-        )
-        if status.returncode != 0:
-            logger.error("espeak-ng failed: rc=%d stderr=%s", status.returncode, status.stderr.decode(errors="replace"))
-            await msg.reply_text(i18n.t("error_tts", lang))
-            return
-
-        status = subprocess.run(
-            ["ffmpeg", "-y", "-i", wav_path, "-c:a", "libopus", ogg_path],
-            capture_output=True, timeout=30,
-        )
-        if status.returncode != 0:
-            logger.error("ffmpeg failed: rc=%d stderr=%s", status.returncode, status.stderr.decode(errors="replace"))
-            await msg.reply_text(i18n.t("error_tts", lang))
-            return
-
-        with open(ogg_path, "rb") as f:
-            await msg.reply_voice(voice=f)
-    except Exception as e:
-        logger.error("handle_say error: %s", e, exc_info=True)
-        await msg.reply_text(i18n.t("error_tts", lang))
-    finally:
-        for p in (wav_path, ogg_path):
-            try:
-                Path(p).unlink()
-            except OSError:
-                pass
 
 
 async def handle_fox(update: Update, context: ContextTypes.DEFAULT_TYPE):

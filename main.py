@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 import sys
@@ -18,7 +17,6 @@ from telegram.ext import (
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src import db, i18n
-from src.bot_handler import handle_voice_media
 from src.config import AppState
 from src.middleware import check_access, is_chat_admin
 from src.handlers import start, admin, access, security, social, clans, fun, misc
@@ -28,18 +26,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("blurt")
-
-# Keeps the reference alive (the loop only holds a weak one).
-_voice_warmup = None
-
-
-async def _warmup_voice(stt_service):
-    try:
-        await asyncio.to_thread(stt_service.warmup)
-        logger.info("voice model warmed up (%s, %s)", stt_service.name, stt_service.device)
-    except Exception as e:
-        logger.warning(f"voice model warmup failed: {e} (will retry on the first voice note)")
-
 
 async def post_init(app: Application):
     state: AppState = app.bot_data["state"]
@@ -53,22 +39,6 @@ async def post_init(app: Application):
     state.bot_username = bot_info.username or ""
     logger.info(f"bot: @{state.bot_username} (id {bot_info.id})")
 
-    try:
-        from src.stt_engine import stt_service
-        state.voice_enabled = True
-        global _voice_warmup
-        _voice_warmup = asyncio.create_task(_warmup_voice(stt_service))
-        logger.info("voice stt enabled (engine=%s, device=%s)", stt_service.name, stt_service.device)
-    except Exception as e:
-        logger.warning(f"voice stt disabled: {e}")
-
-    try:
-        from src.filter import ContentFilter
-        state.filter = ContentFilter()
-        logger.info("content filter loaded")
-    except Exception as e:
-        logger.warning(f"content filter disabled: {e}")
-
     commands_ru = [BotCommand(c, d) for c, d in i18n.commands("ru")]
     commands_en = [BotCommand(c, d) for c, d in i18n.commands("en")]
     await app.bot.set_my_commands(commands_ru, language_code="ru")
@@ -78,9 +48,6 @@ async def post_init(app: Application):
 
 
 async def post_shutdown(app: Application):
-    global _voice_warmup
-    if _voice_warmup is not None:
-        _voice_warmup.cancel()
     state: AppState = app.bot_data.get("state")
     if state and state.db:
         await state.db.close()
@@ -163,8 +130,6 @@ async def _dispatch_with_args(update: Update, context: ContextTypes.DEFAULT_TYPE
         await security.handle_antiraid(update, context, args)
     elif cmd_name == "minreg":
         await security.handle_minreg(update, context, args)
-    elif cmd_name == "filters":
-        await security.handle_filters(update, context, args)
     elif cmd_name == "welcometext":
         await security.handle_welcome_text(update, context, args)
     elif cmd_name == "autokick":
@@ -177,9 +142,6 @@ async def _dispatch_with_args(update: Update, context: ContextTypes.DEFAULT_TYPE
         await clans.handle_clan(update, context, args)
     elif cmd_name in ("rep",):
         await fun.handle_rep(update, context, args)
-    elif cmd_name in ("say", "tts"):
-        from src.handlers.say import handle_say
-        await handle_say(update, context, args)
     elif cmd_name == "calc":
         await fun.handle_calc(update, context, args)
 
@@ -195,24 +157,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if msg.new_chat_members:
         await security.check_new_member(update, context)
-
-    if state.voice_enabled and state.bot_username:
-        if msg.reply_to_message:
-            reply = msg.reply_to_message
-            is_media = reply.voice or reply.video_note
-            mention = f"@{state.bot_username.lower()}"
-            pinged = (msg.text or "").lower().find(mention) >= 0
-            if is_media and pinged:
-                result = await handle_voice_media(reply, state)
-                if result:
-                    await msg.reply_text(result)
-                    return
-
-    if state.voice_enabled:
-        result = await handle_voice_media(msg, state)
-        if result:
-            await msg.reply_text(result)
-            return
 
     text = msg.text
     if not text:
@@ -235,9 +179,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if await social.try_karma(update, context):
             return
-
-    if not await security.check_filters(update, context):
-        return
 
     lower = text.lower()
     first_word = lower.split()[0] if lower.split() else ""
@@ -268,8 +209,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     }
 
     for prefix in ["/lang ", "/mute", "/warn ", "/unwarn ", "/rank", "/dk", "/ldk",
-                    "/antiraid", "/minreg", "/filters", "/welcometext ", "/autokick",
-                    "/give ", "/clan", "/rep ", "/say ", "/tts ", "/calc "]:
+                    "/antiraid", "/minreg", "/welcometext ", "/autokick",
+                    "/give ", "/clan", "/rep ", "/calc "]:
         if normalized.startswith(prefix) or normalized == prefix.rstrip():
             cmd_name = prefix.strip().lstrip('/').rstrip(' ')
             args = normalized[len(prefix):].strip() if normalized.startswith(prefix) else ""
@@ -314,8 +255,8 @@ def main():
         app.add_handler(CommandHandler(cmd, make_command_handler(cmd)))
 
     for cmd in ["lang", "mute", "warn", "unwarn", "rank", "dk", "ldk",
-                "antiraid", "minreg", "filters", "welcometext", "autokick",
-                "give", "clan", "rep", "say", "tts", "calc"]:
+                "antiraid", "minreg", "welcometext", "autokick",
+                "give", "clan", "rep", "calc"]:
         app.add_handler(CommandHandler(cmd, make_command_handler(cmd)))
 
     logger.info("starting polling")
