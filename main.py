@@ -142,6 +142,8 @@ async def _dispatch_with_args(update: Update, context: ContextTypes.DEFAULT_TYPE
         await clans.handle_clan(update, context, args)
     elif cmd_name in ("rep",):
         await fun.handle_rep(update, context, args)
+    elif cmd_name == "say":
+        await fun.handle_say(update, context, args)
     elif cmd_name == "calc":
         await fun.handle_calc(update, context, args)
 
@@ -210,7 +212,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     for prefix in ["/lang ", "/mute", "/warn ", "/unwarn ", "/rank", "/dk", "/ldk",
                     "/antiraid", "/minreg", "/welcometext ", "/autokick",
-                    "/give ", "/clan", "/rep ", "/calc "]:
+                    "/give ", "/clan", "/rep ", "/say ", "/calc "]:
         if normalized.startswith(prefix) or normalized == prefix.rstrip():
             cmd_name = prefix.strip().lstrip('/').rstrip(' ')
             args = normalized[len(prefix):].strip() if normalized.startswith(prefix) else ""
@@ -256,7 +258,7 @@ def main():
 
     for cmd in ["lang", "mute", "warn", "unwarn", "rank", "dk", "ldk",
                 "antiraid", "minreg", "welcometext", "autokick",
-                "give", "clan", "rep", "calc"]:
+                "give", "clan", "rep", "say", "calc"]:
         app.add_handler(CommandHandler(cmd, make_command_handler(cmd)))
 
     logger.info("starting polling")
